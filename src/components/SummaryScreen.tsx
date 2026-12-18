@@ -1,4 +1,5 @@
-import type { Phrase, SessionSummary, SprintRun } from '../types'
+import { formatTestDuration } from '../lib/testHistory'
+import type { Phrase, SessionSummary, SprintRun, TestRecord } from '../types'
 import { HeaderBar } from './HeaderBar'
 
 interface SummaryScreenProps {
@@ -7,9 +8,10 @@ interface SummaryScreenProps {
   onReviewMissed: () => void
   onHome: () => void
   sprint?: SprintRun | null
+  testRecord?: TestRecord | null
 }
 
-export function SummaryScreen({ summary, missedPhrases, onReviewMissed, onHome, sprint }: SummaryScreenProps) {
+export function SummaryScreen({ summary, missedPhrases, onReviewMissed, onHome, sprint, testRecord = null }: SummaryScreenProps) {
   const accuracy = summary.total === 0 ? 0 : summary.correct / summary.total
   return (
     <div className="screen">
@@ -34,6 +36,11 @@ export function SummaryScreen({ summary, missedPhrases, onReviewMissed, onHome, 
       <section className="hero-card">
         <p className="eyebrow">Accuracy</p>
         <h2>{Math.round(accuracy * 100)}%</h2>
+        {testRecord ? (
+          <p className="muted">
+            {testRecord.label} · {testRecord.wordCount} {testRecord.wordCount === 1 ? 'word' : 'words'} · {formatTestDuration(testRecord.durationMs)}
+          </p>
+        ) : null}
         <div className="stat-grid">
           <div><strong>{summary.correct}</strong><span>Correct</span></div>
           <div><strong>{summary.almost}</strong><span>Almost</span></div>
@@ -41,6 +48,17 @@ export function SummaryScreen({ summary, missedPhrases, onReviewMissed, onHome, 
           <div><strong>{summary.bestStreak}</strong><span>Best streak</span></div>
         </div>
       </section>
+
+      {testRecord && testRecord.achievements.length > 0 ? (
+        <section className="panel">
+          <h3>Achievements</h3>
+          <div className="achievement-row">
+            {testRecord.achievements.map((badge) => (
+              <span key={badge.id} className="achievement-badge" data-id={badge.id}>{badge.label}</span>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {missedPhrases.length > 0 ? (
         <section className="panel">

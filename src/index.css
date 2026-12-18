@@ -283,16 +283,53 @@ h1, h2, h3, p { margin: 0; }
   align-content: start;
 }
 .settings-sheet section { display: grid; gap: 10px; }
-.history-list, .missed-list { list-style: none; padding: 0; margin: 0; }
+.history-list, .missed-list, .test-list, .test-words { list-style: none; padding: 0; margin: 0; }
 .history-list li, .missed-list li {
   display: grid;
   gap: 2px;
   padding: 10px 0;
   border-bottom: 1px solid var(--line);
 }
+.filter-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.test-list { display: grid; }
+.test-card {
+  display: grid;
+  gap: 8px;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.test-card:last-child { border-bottom: 0; }
+.test-card h3 { font-size: 1.05rem; }
+.test-card-top, .test-meta { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+.test-meta { display: block; color: var(--muted); }
+.test-score { font-size: 1.35rem; color: var(--jade-deep); }
+.achievement-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.achievement-badge {
+  border-radius: 999px;
+  padding: 4px 10px;
+  background: #e7f6f1;
+  color: var(--jade-deep);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+.achievement-badge[data-id="perfect"],
+.achievement-badge[data-id="personal-best"] { background: #fff4df; color: #8a5300; }
+.test-detail { display: grid; gap: 10px; }
+.test-words { display: grid; gap: 0; }
+.test-words li {
+  display: grid;
+  gap: 2px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: break-word;
+}
+.test-words .vi { font-weight: 600; }
+.test-words li.correct .vi { color: var(--ok); }
+.test-words li.missed .vi { color: var(--lacquer); }
 
 @media (max-width: 640px) {
   .stat-grid { grid-template-columns: repeat(2, 1fr); }
   .settings-sheet { width: 100%; }
   .keyboard-hint { display: none; }
+  .filter-grid { grid-template-columns: 1fr; }
 }

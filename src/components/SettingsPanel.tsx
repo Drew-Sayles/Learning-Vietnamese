@@ -121,7 +121,7 @@ export function SettingsPanel({
 
         <section>
           <h3>Study backup</h3>
-          <p className="muted">Export every quiz, sprint, pronunciation note, and added word. Restore it on your iPhone or desktop.</p>
+          <p className="muted">Export every quiz, sprint, test history entry, pronunciation note, and added word. Restore it on your iPhone or desktop.</p>
           <div className="action-row">
             <button type="button" className="secondary-btn" onClick={onExportBackup}>Export backup JSON</button>
             <button type="button" className="secondary-btn" onClick={() => backupRef.current?.click()}>Restore backup</button>

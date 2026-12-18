@@ -1,4 +1,5 @@
-import type { Phrase, PhraseStats, QuizSettings, SessionSummary, SprintRun, StudySession, DatasetMeta } from '../types'
+import type { Phrase, PhraseStats, QuizSettings, SessionSummary, SprintRun, StudySession, DatasetMeta, TestRecord } from '../types'
+import { normalizeTestRecord } from './testHistory'
 import { classifyEntry } from './tags'
 import { TONE_LABEL, VIETNAMESE_TONES, type VietnameseTone } from './tones'
 
@@ -11,6 +12,7 @@ export interface StudyBackup {
   sprints: SprintRun[]
   reviewsByDay: Record<string, number>
   history: StudySession[]
+  tests: TestRecord[]
   datasetMeta: DatasetMeta
   addedPhrases: Phrase[]
   currentStreak: number
@@ -209,8 +211,8 @@ export function yearInsights(
 
 interface ToneTallyLike { correct: number; total: number }
 
-export function buildBackup(input: Omit<StudyBackup, 'version' | 'exportedAt'>): StudyBackup {
-  return { version: 2, exportedAt: new Date().toISOString(), ...input }
+export function buildBackup(input: Omit<StudyBackup, 'version' | 'exportedAt' | 'tests'> & { tests?: TestRecord[] }): StudyBackup {
+  return { version: 2, exportedAt: new Date().toISOString(), ...input, tests: input.tests ?? [] }
 }
 
 export function parseBackup(raw: string): StudyBackup {
@@ -227,6 +229,10 @@ export function parseBackup(raw: string): StudyBackup {
     sprints: parsed.sprints ?? [],
     reviewsByDay: parsed.reviewsByDay ?? {},
     history: parsed.history,
+    tests: Array.isArray(parsed.tests) ? parsed.tests.flatMap((item) => {
+      const test = normalizeTestRecord(item)
+      return test ? [test] : []
+    }) : [],
     datasetMeta: parsed.datasetMeta as DatasetMeta,
     addedPhrases: parsed.addedPhrases ?? [],
     currentStreak: parsed.currentStreak ?? 0,
