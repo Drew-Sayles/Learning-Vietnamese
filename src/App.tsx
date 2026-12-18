@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { DatasetPanel } from './components/DatasetPanel'
+import { TestHistoryScreen } from './components/TestHistoryScreen'
 import { YearInWords } from './components/YearInWords'
 import { QuizScreen } from './components/QuizScreen'
 import { SettingsPanel } from './components/SettingsPanel'
 import { SetupScreen } from './components/SetupScreen'
 import { SummaryScreen } from './components/SummaryScreen'
+import { benchmarkPool, pickBenchmarkSet } from './lib/benchmark'
 import { buildContextIndex } from './lib/context'
 import { activePhrases, getBundledMeta, getBundledPhrases, mergePhrases } from './lib/dataset'
 import { downloadText } from './lib/dataset'
@@ -13,6 +15,7 @@ import { filterPhrases } from './lib/filters'
 import { sanitizeSettings } from './lib/defaults'
 import { loadLiveDataset, loadStudyHistory, saveLiveDataset, saveStudyHistory } from './lib/idb'
 import { buildBackup, loadHistoryLocal, parseBackup, saveHistoryLocal, seedHistory } from './lib/history'
+import { buildTestRecord, loadTestsLocal, phrasesForRetest, rememberTest, saveTestsLocal, seedTests } from './lib/testHistory'
 import { analyzeSyllable } from './lib/tones'
 import { buildQuestions, selectSessionPhrases } from './lib/session'
 import { isPersonalBest, reviewStreak, sprintAccuracy, sprintWpm, todayKey } from './lib/sprint'
@@ -36,17 +39,35 @@ import type {
   PersistedState,
   Phrase,
   QuizQuestion,
+  QuizSettings,
   ResultKind,
   PronunciationScore,
   SessionSummary,
   SprintRun,
   StudySession,
+  TestKind,
+  TestRecord,
+  TestedWord,
 } from './types'
 
-type View = 'setup' | 'quiz' | 'summary' | 'insights'
+type View = 'setup' | 'quiz' | 'summary' | 'insights' | 'history'
+
+interface SessionRun {
+  kind: TestKind
+  settings: QuizSettings
+  sprintMinutes: number | null
+  startedAt: number
+  label?: string
+}
 
 export default function App() {
-  const [state, setState] = useState<PersistedState>(() => loadState())
+  const [state, setState] = useState<PersistedState>(() => {
+    const loaded = loadState()
+    return {
+      ...loaded,
+      tests: seedTests(loadTestsLocal(), loaded.sessions, loaded.sprints, loaded.history),
+    }
+  })
   const [phrases, setPhrases] = useState<Phrase[]>(() => activePhrases(state.liveDataset, state.customDataset))
   const [view, setView] = useState<View>('setup')
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -60,6 +81,7 @@ export default function App() {
   const [sessionBest, setSessionBest] = useState(0)
   const [missedIds, setMissedIds] = useState<number[]>([])
   const [summary, setSummary] = useState<SessionSummary | null>(null)
+  const [latestTest, setLatestTest] = useState<TestRecord | null>(null)
   const [answeredCount, setAnsweredCount] = useState(0)
   const [sprint, setSprint] = useState<{ minutes: number; startedAt: number; endsAt: number } | null>(null)
   const [sprintRun, setSprintRun] = useState<SprintRun | null>(null)
@@ -67,8 +89,9 @@ export default function App() {
   const finishing = useRef(false)
   const historyReady = useRef(false)
   const sessionStartedAt = useRef(Date.now())
-  const attempts = useRef<Array<{ id: number; result: ResultKind }>>([])
+  const attempts = useRef<TestedWord[]>([])
   const toneTallies = useRef<StudySession['toneTallies']>({})
+  const runRef = useRef<SessionRun | null>(null)
   const speechAvailable = speechSupported()
 
   useEffect(() => {
@@ -81,10 +104,14 @@ export default function App() {
     void loadStudyHistory().then((stored) => {
       const local = loadHistoryLocal()
       const source = stored && stored.length > 0 ? stored : local
-      setState((current) => ({
-        ...current,
-        history: seedHistory([...(current.history ?? []), ...(source ?? [])], current.sessions, current.sprints),
-      }))
+      setState((current) => {
+        const history = seedHistory([...(current.history ?? []), ...(source ?? [])], current.sessions, current.sprints)
+        return {
+          ...current,
+          history,
+          tests: seedTests(current.tests, current.sessions, current.sprints, history),
+        }
+      })
       historyReady.current = true
     })
   }, [])
@@ -96,6 +123,10 @@ export default function App() {
   }, [state.history])
 
   useEffect(() => {
+    saveTestsLocal(state.tests)
+  }, [state.tests])
+
+  useEffect(() => {
     saveState(state)
   }, [state])
 
@@ -103,6 +134,7 @@ export default function App() {
     () => filterPhrases(phrases, state.settings, state.stats),
     [phrases, state.settings, state.stats],
   )
+  const benchmarkReady = useMemo(() => benchmarkPool(phrases, false).length > 0, [phrases])
   const contextIndex = useMemo(() => buildContextIndex(phrases), [phrases])
   const mastery = masterySummary(state, phrases.length)
   const lastSession = state.sessions[0]
@@ -128,13 +160,14 @@ export default function App() {
     void saveLiveDataset(next)
   }
 
-  function startSession(overrides?: Partial<PersistedState['settings']>) {
-    const settings = { ...state.settings, ...overrides }
-    if (overrides) setState((current) => updateSettings(current, settings))
-    const pool = filterPhrases(phrases, settings, state.stats)
-    const selected = selectSessionPhrases(pool, settings, state.stats)
-    if (selected.length === 0) return
-    setQuestions(buildQuestions(selected, pool.length >= 8 ? pool : phrases, settings))
+  function openQuiz(
+    nextQuestions: QuizQuestion[],
+    settings: QuizSettings,
+    meta: { kind: TestKind; label?: string; sprintMinutes: number | null; sprint: { minutes: number; startedAt: number; endsAt: number } | null },
+  ) {
+    if (nextQuestions.length === 0) return
+    const startedAt = meta.sprint?.startedAt ?? Date.now()
+    setQuestions(nextQuestions)
     setIndex(0)
     setSessionCorrect(0)
     setSessionAlmost(0)
@@ -144,14 +177,39 @@ export default function App() {
     setMissedIds([])
     setAnsweredCount(0)
     setSummary(null)
-    sessionStartedAt.current = Date.now()
+    setLatestTest(null)
+    sessionStartedAt.current = startedAt
     attempts.current = []
     toneTallies.current = {}
-    setSprint(null)
+    runRef.current = {
+      kind: meta.kind,
+      settings,
+      sprintMinutes: meta.sprintMinutes,
+      startedAt,
+      label: meta.label,
+    }
+    setSprint(meta.sprint)
     setSprintRun(null)
     sprintSaved.current = false
     finishing.current = false
     setView('quiz')
+  }
+
+  function startSession(overrides?: Partial<QuizSettings>) {
+    const settings = { ...state.settings, ...overrides }
+    if (overrides) setState((current) => updateSettings(current, settings))
+    const pool = filterPhrases(phrases, settings, state.stats)
+    const selected = selectSessionPhrases(pool, settings, state.stats)
+    const kind: TestKind = settings.mode === 'pronunciation'
+      ? 'pronunciation'
+      : settings.studyPool === 'missed'
+        ? 'retest'
+        : 'quiz'
+    openQuiz(
+      buildQuestions(selected, pool.length >= 8 ? pool : phrases, settings),
+      settings,
+      { kind, sprintMinutes: null, sprint: null },
+    )
   }
 
   function startSprint(minutes: number, mode: 'multiple-choice' | 'type-answer') {
@@ -160,26 +218,59 @@ export default function App() {
     setState((current) => updateSettings(current, settings))
     const pool = filterPhrases(phrases, settings, state.stats)
     const selected = selectSessionPhrases(pool, settings, state.stats)
-    if (selected.length === 0) return
     const startedAt = Date.now()
-    sprintSaved.current = false
-    finishing.current = false
-    setSprint({ minutes: safeMinutes, startedAt, endsAt: startedAt + safeMinutes * 60_000 })
-    setSprintRun(null)
-    setQuestions(buildQuestions(selected, pool.length >= 8 ? pool : phrases, settings))
-    setIndex(0)
-    setSessionCorrect(0)
-    setSessionAlmost(0)
-    setSessionIncorrect(0)
-    setSessionStreak(0)
-    setSessionBest(0)
-    setMissedIds([])
-    setAnsweredCount(0)
-    setSummary(null)
-    sessionStartedAt.current = Date.now()
-    attempts.current = []
-    toneTallies.current = {}
-    setView('quiz')
+    openQuiz(
+      buildQuestions(selected, pool.length >= 8 ? pool : phrases, settings),
+      settings,
+      {
+        kind: 'sprint',
+        sprintMinutes: safeMinutes,
+        sprint: { minutes: safeMinutes, startedAt, endsAt: startedAt + safeMinutes * 60_000 },
+      },
+    )
+  }
+
+  function startBenchmark() {
+    const selected = pickBenchmarkSet(phrases, false, 100)
+    if (selected.length === 0) return
+    const settings: QuizSettings = {
+      ...state.settings,
+      sessionLength: 'custom',
+      customCount: selected.length,
+      studyPool: 'all',
+      lengthFilter: 'words',
+      keyword: '',
+    }
+    openQuiz(
+      buildQuestions(selected, phrases.length >= 8 ? phrases : selected, settings),
+      settings,
+      { kind: 'benchmark', sprintMinutes: null, sprint: null },
+    )
+  }
+
+  function startRetest(words: TestedWord[], missedOnly: boolean) {
+    const selected = phrasesForRetest(words, phrases)
+    if (selected.length === 0) return
+    const settings: QuizSettings = {
+      ...state.settings,
+      studyPool: missedOnly ? 'missed' : 'all',
+      sessionLength: 'custom',
+      customCount: selected.length,
+    }
+    openQuiz(
+      buildQuestions(selected, phrases.length >= 8 ? phrases : selected, settings),
+      settings,
+      {
+        kind: 'retest',
+        label: missedOnly ? 'Missed-word retest' : `Quick retest · ${selected.length}`,
+        sprintMinutes: null,
+        sprint: null,
+      },
+    )
+  }
+
+  function returnHome() {
+    setView('setup')
   }
 
   function notePronunciation(score: PronunciationScore) {
@@ -194,10 +285,21 @@ export default function App() {
     }
   }
 
-  function applyResult(result: ResultKind, replacePrevious = false) {
+  function applyResult(result: ResultKind, response = '', replacePrevious = false) {
     const question = questions[index]
     if (!question) return
-    if (!replacePrevious) attempts.current.push({ id: question.phrase.id, result })
+    if (!replacePrevious) {
+      attempts.current.push({
+        id: question.phrase.id,
+        vietnamese: question.phrase.vietnamese,
+        english: question.phrase.english,
+        result,
+        response,
+      })
+    } else {
+      const existing = attempts.current.findLast((item) => item.id === question.phrase.id)
+      if (existing) existing.result = result
+    }
     setState((current) => {
       if (!replacePrevious) return updatePhraseStats(current, question.phrase.id, result)
       const stats = getPhraseStats(current, question.phrase.id)
@@ -246,67 +348,108 @@ export default function App() {
   function finishSession() {
     if (finishing.current) return
     finishing.current = true
-    const total = answeredCount || (sessionCorrect + sessionAlmost + sessionIncorrect)
+    const endedAt = Date.now()
+    const active = runRef.current
+    const settings = active?.settings ?? state.settings
+    const startedAt = active?.startedAt ?? sessionStartedAt.current
+    const rawDuration = Math.max(0, endedAt - startedAt)
+    const durationMs = sprint ? Math.min(rawDuration, sprint.minutes * 60_000) : rawDuration
+    const words = attempts.current.map((word) => ({ ...word }))
+    const correct = words.length ? words.filter((word) => word.result === 'correct').length : sessionCorrect
+    const almost = words.length ? words.filter((word) => word.result === 'almost').length : sessionAlmost
+    const incorrect = words.length ? words.filter((word) => word.result === 'incorrect').length : sessionIncorrect
+    const total = words.length || answeredCount || (correct + almost + incorrect)
+    const missed = words.length
+      ? [...new Set(words.filter((word) => word.result !== 'correct').map((word) => word.id))]
+      : missedIds
+    const kind: TestKind = active?.kind ?? (sprint ? 'sprint' : settings.mode === 'pronunciation' ? 'pronunciation' : 'quiz')
+    let sprintRunNext: SprintRun | null = null
     if (sprint && !sprintSaved.current) {
       sprintSaved.current = true
-      const elapsed = Math.min(Date.now() - sprint.startedAt, sprint.minutes * 60_000)
-      const attempted = sessionCorrect + sessionAlmost + sessionIncorrect
+      const attempted = correct + almost + incorrect
       const draft = {
         durationMinutes: sprint.minutes,
         attempted,
-        correct: sessionCorrect,
-        wpm: sprintWpm(attempted, elapsed),
+        correct,
+        wpm: sprintWpm(attempted, durationMs),
       }
-      const run: SprintRun = {
-        id: `${Date.now()}`,
-        endedAt: Date.now(),
+      sprintRunNext = {
+        id: `${endedAt}`,
+        endedAt,
         ...draft,
-        accuracy: sprintAccuracy(sessionCorrect, attempted),
-        mode: state.settings.mode === 'type-answer' ? 'type-answer' : 'multiple-choice',
+        accuracy: sprintAccuracy(correct, attempted),
+        mode: settings.mode === 'type-answer' ? 'type-answer' : 'multiple-choice',
         personalBest: isPersonalBest(state.sprints, draft),
       }
-      setSprintRun(run)
-      setState((current) => recordSprint(current, run))
+      setSprintRun(sprintRunNext)
       setSprint(null)
     }
-    const wordIds = attempts.current.map((item) => item.id)
-    const durationMs = Math.max(0, Date.now() - sessionStartedAt.current)
+    const wordIds = words.map((word) => word.id)
     const toneValues = Object.values(toneTallies.current)
     const toneTotal = toneValues.reduce((sum, item) => sum + (item?.total ?? 0), 0)
     const toneCorrect = toneValues.reduce((sum, item) => sum + (item?.correct ?? 0), 0)
+    const studyKind: StudySession['kind'] = kind === 'sprint'
+      ? 'sprint'
+      : kind === 'benchmark'
+        ? 'benchmark'
+        : kind === 'pronunciation' || settings.mode === 'pronunciation'
+          ? 'pronunciation'
+          : 'quiz'
     const study: StudySession = {
-      id: `study-${Date.now()}`,
-      endedAt: Date.now(),
-      kind: sprint ? 'sprint' : state.settings.mode === 'pronunciation' ? 'pronunciation' : 'quiz',
-      mode: state.settings.mode,
+      id: `study-${endedAt}`,
+      endedAt,
+      kind: studyKind,
+      mode: settings.mode,
       count: total,
-      correct: sessionCorrect,
-      accuracy: total ? sessionCorrect / total : 0,
-      durationMs: sprint ? Math.min(durationMs, sprint.minutes * 60_000) : durationMs,
+      correct,
+      accuracy: total ? correct / total : 0,
+      durationMs,
       toneScore: toneTotal ? toneCorrect / toneTotal : null,
       toneTallies: toneTallies.current,
       masteredIds: wordIds.filter((id) => {
         const stats = state.stats[String(id)]
         return Boolean(stats && stats.correct >= 3 && stats.lastResult === 'correct')
       }),
-      missedIds,
+      missedIds: missed,
       wordIds,
-      wpm: sprint ? sprintWpm(sessionCorrect + sessionAlmost + sessionIncorrect, Math.min(durationMs, sprint.minutes * 60_000)) : null,
+      wpm: kind === 'sprint' ? sprintWpm(correct + almost + incorrect, durationMs) : null,
     }
     const nextSummary: SessionSummary = {
-      id: `${Date.now()}`,
-      endedAt: Date.now(),
-      mode: state.settings.mode,
-      direction: state.settings.direction,
+      id: `${endedAt}`,
+      endedAt,
+      mode: settings.mode,
+      direction: settings.direction,
       total,
-      correct: sessionCorrect,
-      almost: sessionAlmost,
-      incorrect: sessionIncorrect,
+      correct,
+      almost,
+      incorrect,
       bestStreak: sessionBest,
-      missedIds,
+      missedIds: missed,
     }
+    const testRecord = buildTestRecord({
+      id: `test-${endedAt.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+      startedAt: endedAt - durationMs,
+      endedAt,
+      kind,
+      settings,
+      bestStreak: sessionBest,
+      words,
+      counts: { wordCount: total, correct, almost, incorrect },
+      sprintMinutes: active?.sprintMinutes ?? sprint?.minutes ?? null,
+      wpm: study.wpm,
+      prior: state.tests,
+      label: active?.label,
+    })
     setSummary(nextSummary)
-    setState((current) => ({ ...recordSession(current, nextSummary), history: [study, ...current.history] }))
+    setLatestTest(testRecord)
+    setState((current) => {
+      const withSprint = sprintRunNext ? recordSprint(current, sprintRunNext) : current
+      return {
+        ...recordSession(withSprint, nextSummary),
+        history: [study, ...withSprint.history],
+        tests: rememberTest(withSprint.tests, testRecord),
+      }
+    })
     setView('summary')
   }
 
@@ -355,6 +498,9 @@ export default function App() {
           sprints={state.sprints}
           onStartSprint={startSprint}
           onYear={() => setView('insights')}
+          onHistory={() => setView('history')}
+          onBenchmark={startBenchmark}
+          benchmarkReady={benchmarkReady}
         />
       ) : null}
 
@@ -364,7 +510,15 @@ export default function App() {
           phrases={phrases}
           stats={state.stats}
           reviewsByDay={state.reviewsByDay}
-          onBack={() => setView('setup')}
+          onBack={returnHome}
+        />
+      ) : null}
+
+      {view === 'history' ? (
+        <TestHistoryScreen
+          tests={state.tests}
+          onBack={returnHome}
+          onRetest={startRetest}
         />
       ) : null}
 
@@ -378,8 +532,8 @@ export default function App() {
           speechAvailable={speechAvailable}
           sessionStreak={sessionStreak}
           onBookmark={() => setState((currentState) => toggleBookmark(currentState, current.phrase.id))}
-          onGrade={(result) => applyResult(result)}
-          onOverrideCorrect={() => applyResult('correct', true)}
+          onGrade={(result, response) => applyResult(result, response ?? '')}
+          onOverrideCorrect={() => applyResult('correct', '', true)}
           onNext={goNext}
           onExit={leaveSession}
           onSettings={() => setSettingsOpen(true)}
@@ -394,8 +548,9 @@ export default function App() {
           summary={summary}
           missedPhrases={missedPhrases}
           onReviewMissed={() => startSession({ studyPool: 'missed', sessionLength: 'endless' })}
-          onHome={() => setView('setup')}
+          onHome={returnHome}
           sprint={sprintRun}
+          testRecord={latestTest}
         />
       ) : null}
 
@@ -413,6 +568,7 @@ export default function App() {
             sprints: state.sprints,
             reviewsByDay: state.reviewsByDay,
             history: state.history,
+            tests: state.tests,
             datasetMeta: state.datasetMeta,
             addedPhrases: phrases.filter((phrase) => phrase.origin !== 'bundled'),
             currentStreak: state.currentStreak,
@@ -427,6 +583,7 @@ export default function App() {
           await saveLiveDataset(merged.phrases)
           saveHistoryLocal(backup.history)
           await saveStudyHistory(backup.history)
+          saveTestsLocal(backup.tests)
           setState((current) => ({
             ...current,
             settings: sanitizeSettings({ ...current.settings, ...backup.settings }),
@@ -435,6 +592,7 @@ export default function App() {
             sprints: backup.sprints,
             reviewsByDay: backup.reviewsByDay,
             history: backup.history,
+            tests: backup.tests,
             datasetMeta: backup.datasetMeta ?? current.datasetMeta,
             currentStreak: backup.currentStreak,
             bestStreak: backup.bestStreak,

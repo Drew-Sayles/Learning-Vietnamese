@@ -22,6 +22,9 @@ interface SetupScreenProps {
   sprints: SprintRun[]
   onStartSprint: (minutes: number, mode: 'multiple-choice' | 'type-answer') => void
   onYear: () => void
+  onHistory: () => void
+  onBenchmark: () => void
+  benchmarkReady: boolean
 }
 
 function ChoiceGroup<T extends string | number>({
@@ -73,6 +76,9 @@ export function SetupScreen({
   sprints,
   onStartSprint,
   onYear,
+  onHistory,
+  onBenchmark,
+  benchmarkReady,
 }: SetupScreenProps) {
   const update = <K extends keyof QuizSettings>(key: K, value: QuizSettings[K]) => {
     onChange({ ...settings, [key]: value })
@@ -182,6 +188,12 @@ export function SetupScreen({
       ) : null}
 
       <section className="panel">
+        <h3>Test history</h3>
+        <p className="muted">Browse every finished quiz, sprint, benchmark, and retest. Scores, time, achievements, and the words from each sitting stay on this device.</p>
+        <button type="button" className="secondary-btn" onClick={onHistory}>Open Test History</button>
+      </section>
+
+      <section className="panel">
         <h3>Year in Words</h3>
         <p className="muted">See what you reviewed, mastered, and conquered across a year, or across every year.</p>
         <button type="button" className="secondary-btn" onClick={onYear}>Open Year in Words</button>
@@ -194,6 +206,7 @@ export function SetupScreen({
           <button type="button" className="primary-btn" onClick={() => onQuickStart(25)} disabled={poolCount === 0}>25 words</button>
           <button type="button" className="primary-btn" onClick={() => onQuickStart(50)} disabled={poolCount === 0}>50 words</button>
         </div>
+        <button type="button" className="secondary-btn" onClick={onBenchmark} disabled={!benchmarkReady}>100-word benchmark</button>
         <button type="button" className="secondary-btn" onClick={onDataset}>Add Word / Phrase · Dataset & Import</button>
       </section>
 

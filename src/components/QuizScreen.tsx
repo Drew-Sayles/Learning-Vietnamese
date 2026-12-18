@@ -24,7 +24,7 @@ interface QuizScreenProps {
   speechAvailable: boolean
   sessionStreak: number
   onBookmark: () => void
-  onGrade: (result: ResultKind) => void
+  onGrade: (result: ResultKind, response?: string) => void
   onOverrideCorrect: () => void
   onNext: () => void
   onExit: () => void
@@ -117,10 +117,10 @@ export function QuizScreen({
     return `${wordCount(answer)} words · ${firstLettersHint(answer)}`
   }, [pronunciationMode, question.answer, question.phrase.vietnamese])
 
-  function finish(result: ResultKind) {
+  function finish(result: ResultKind, response = '') {
     if (answered) return
     setFeedback(result)
-    onGrade(result)
+    onGrade(result, response)
   }
 
   function submitTyped() {
@@ -129,13 +129,13 @@ export function QuizScreen({
       return
     }
     const grade = gradeAnswer(typed, question.answer)
-    finish(grade.correct ? 'correct' : 'incorrect')
+    finish(grade.correct ? 'correct' : 'incorrect', typed)
   }
 
   function choose(choice: string) {
     if (answered) return
     setSelected(choice)
-    finish(choice === question.answer ? 'correct' : 'incorrect')
+    finish(choice === question.answer ? 'correct' : 'incorrect', choice)
   }
 
   useEffect(() => {
@@ -293,7 +293,7 @@ export function QuizScreen({
         required={pronunciationMode}
         onGraded={pronunciationMode ? (result, score) => {
           onPronunciationDetail?.(score)
-          finish(result)
+          finish(result, score.heardText)
         } : undefined}
       />
 

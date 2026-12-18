@@ -106,6 +106,25 @@ export interface PhraseStats {
 }
 
 export type StudyKind = 'quiz' | 'benchmark' | 'sprint' | 'pronunciation' | 'reading'
+export type TestKind = 'quiz' | 'benchmark' | 'sprint' | 'retest' | 'pronunciation'
+export type AchievementId =
+  | 'perfect'
+  | 'personal-best'
+  | 'high-accuracy'
+  | 'speed-demon'
+  | 'benchmark-finisher'
+  | 'streak-milestone'
+  | 'big-session'
+  | 'comeback'
+export type TestSort =
+  | 'date-desc'
+  | 'date-asc'
+  | 'score-desc'
+  | 'score-asc'
+  | 'words-desc'
+  | 'words-asc'
+  | 'duration-asc'
+  | 'duration-desc'
 
 export interface ToneTally {
   correct: number
@@ -142,6 +161,52 @@ export interface SessionSummary {
   missedIds: number[]
 }
 
+export interface TestAchievement {
+  id: AchievementId
+  label: string
+}
+
+export interface TestedWord {
+  id: number
+  vietnamese: string
+  english: string
+  result: ResultKind
+  response: string
+}
+
+export interface TestFilters {
+  direction: QuizDirection
+  mode: QuizMode
+  sessionLength: SessionLength
+  customCount: number
+  lengthFilter: LengthFilter
+  studyPool: StudyPool
+  order: OrderMode
+  timer: TimerSeconds
+  keyword: string
+  sprintMinutes: number | null
+}
+
+export interface TestRecord {
+  id: string
+  startedAt: number
+  endedAt: number
+  durationMs: number
+  wordCount: number
+  correct: number
+  almost: number
+  incorrect: number
+  accuracy: number
+  score: number
+  kind: TestKind
+  label: string
+  bestStreak: number
+  wpm: number | null
+  filters: TestFilters
+  achievements: TestAchievement[]
+  words: TestedWord[]
+}
+
 export interface PersistedState {
   version: 1
   settings: QuizSettings
@@ -156,6 +221,7 @@ export interface PersistedState {
   sprints: SprintRun[]
   reviewsByDay: Record<string, number>
   history: StudySession[]
+  tests: TestRecord[]
 }
 
 export interface QuizQuestion {

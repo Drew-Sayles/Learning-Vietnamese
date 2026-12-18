@@ -30,6 +30,7 @@ export function defaultState(): PersistedState {
     sprints: [],
     reviewsByDay: {},
     history: [],
+    tests: [],
   }
 }
 
@@ -51,6 +52,7 @@ export function loadState(): PersistedState {
       sprints: parsed.sprints ?? [],
       reviewsByDay: parsed.reviewsByDay ?? {},
       history: parsed.history ?? [],
+      tests: [],
     }
   } catch {
     return defaultState()
@@ -59,9 +61,10 @@ export function loadState(): PersistedState {
 
 export function saveState(state: PersistedState): void {
   if (!canUseStorage()) return
-  const { history, ...withoutHistory } = state
+  const { history, tests, ...persisted } = state
   void history
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(withoutHistory))
+  void tests
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(persisted))
 }
 
 export function getPhraseStats(state: PersistedState, id: number): PhraseStats {
@@ -158,6 +161,10 @@ export function applyPhraseCleanup(
       masteredIds: uniqueIds(session.masteredIds),
       wordIds: uniqueIds(session.wordIds),
     })),
+    tests: (state.tests ?? []).map((test) => ({
+      ...test,
+      words: test.words.map((word) => ({ ...word, id: mapId(word.id) })),
+    })),
   }
 }
 
@@ -172,6 +179,7 @@ export function resetProgress(state: PersistedState): PersistedState {
     currentStreak: 0,
     bestStreak: 0,
     sessions: [],
+    tests: [],
   }
 }
 
